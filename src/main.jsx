@@ -296,20 +296,27 @@ async function addQuestion(e){
   }
 
   // Validasi pilihan ganda
-  if(draft.type==='multiple_choice'){
-    const options=draft.options.filter(x=>x.trim());
+if(draft.type==='multiple_choice'){
+  const options=draft.options.filter(x=>x.trim());
 
-    if(options.length<2){
-      setMsg('Isi minimal dua pilihan jawaban.');
-      return;
-    }
+  const normalizeAnswer=value=>
+    String(value??'').replace(/\s+/g,'');
 
-    if(!draft.correct_answer.trim() ||
-       !options.includes(draft.correct_answer.trim())){
-      setMsg('Kunci jawaban harus sama dengan salah satu pilihan.');
-      return;
-    }
+  const correctAnswer=normalizeAnswer(draft.correct_answer);
+
+  if(options.length<2){
+    setMsg('Isi minimal dua pilihan jawaban.');
+    return;
   }
+
+  if(!correctAnswer ||
+     !options.some(option=>
+       normalizeAnswer(option)===correctAnswer
+     )){
+    setMsg('Kunci jawaban harus sama dengan salah satu pilihan.');
+    return;
+  }
+}
 
   // Validasi pilihan ganda kompleks
   if(draft.type==='multiple_choice_complex'){
