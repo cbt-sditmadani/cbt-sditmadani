@@ -889,13 +889,33 @@ function exportGradesCSV(){
       />
     )}
   </Field>
-  <Field label="Kunci jawaban (tulis persis seperti pilihan)">
-    <input
-      required
-      value={draft.correct_answer}
-      onChange={e=>setDraft({...draft,correct_answer:e.target.value})}
-    />
-  </Field>
+  
+<Field label="Kunci jawaban (tulis persis seperti pilihan)">
+  <input
+    required
+    value={draft.correct_answer}
+    onChange={e=>setDraft({...draft,correct_answer:e.target.value})}
+  />
+
+  <button
+    type="button"
+    onClick={()=>{
+      const editor=document.getElementById('math-editor');
+      const formula=editor?.value;
+      if(!formula)return;
+
+      setDraft(d=>({
+        ...d,
+        correct_answer:d.correct_answer+' \\('+formula+'\\)'
+      }));
+
+      editor.value='';
+    }}
+  >
+    Sisipkan Rumus ke Kunci Jawaban
+  </button>
+</Field>
+
 </>}
 
 {draft.type==='multiple_choice_complex'&&<>
@@ -1070,24 +1090,56 @@ function exportGradesCSV(){
       </button>
     ))}
   </div>
+  
+  <div style={{
+    display:'flex',
+    flexWrap:'wrap',
+    gap:'8px',
+    marginTop:'10px'
+  }}>
+    <button
+      type="button"
+      onClick={()=>{
+        const editor=document.getElementById('math-editor');
+        const formula=editor?.value;
+        if(!formula)return;
 
-  <button
-    type="button"
-    onClick={()=>{
-      const editor=document.getElementById('math-editor');
-      const formula=editor?.value;
-      if(!formula)return;
+        setDraft(d=>({
+          ...d,
+          prompt:d.prompt+' \\('+formula+'\\)'
+        }));
 
-      setDraft(d=>({
-        ...d,
-        prompt:d.prompt+' \\('+formula+'\\)'
-      }));
+        editor.value='';
+      }}
+    >
+      Sisipkan ke Soal
+    </button>
+    {['multiple_choice','multiple_choice_complex'].includes(draft.type) &&
+      (draft.options||[]).map((option,index)=>(
+        <button
+          key={index}
+          type="button"
+          onClick={()=>{
+            const editor=document.getElementById('math-editor');
+            const formula=editor?.value;
+            if(!formula)return;
 
-      editor.value='';
-    }}
-  >
-    Sisipkan ke Soal
-  </button>
+            setDraft(d=>({
+              ...d,
+              options:d.options.map((value,i)=>
+                i===index ? value+' \\('+formula+'\\)' : value
+              )
+            }));
+
+            editor.value='';
+          }}
+        >
+          Sisipkan ke Pilihan {String.fromCharCode(65+index)}
+        </button>
+      ))
+    }
+  </div>
+
 </Field>
 
 <Field label="Gambar soal (opsional)">
@@ -1354,8 +1406,8 @@ const complexStatusClass=
     <b>Kunci Jawaban:</b>
     <p>
       {q.correct_answer?.trim()
-        ? q.correct_answer
-        : 'Kunci jawaban belum diisi'}
+  	? <MathText text={q.correct_answer}/>
+  	: 'Kunci jawaban belum diisi'}
     </p>
   </div>
 )}
@@ -1381,7 +1433,11 @@ const complexStatusClass=
     ))}
   </ul>
 ) : (
-  <p>{q.correct_answer||'—'}</p>
+  <p>
+  {q.correct_answer
+    ? <MathText text={q.correct_answer}/>
+    : '—'}
+</p>
 )}
  <p><b>Hasil:</b>
   <span className={
@@ -1488,7 +1544,7 @@ const complexStatusClass=
         checked={answers[current.id]===o}
         onChange={()=>saveAnswer(current.id,o)}
       />
-      <span>{String.fromCharCode(65+i)}.</span>{o}
+      <span>{String.fromCharCode(65+i)}.</span><MathText text={o}/>
     </label>
   )}
 </div>:current.type==='multiple_choice_complex'?<div className="choices">
@@ -1511,7 +1567,7 @@ const complexStatusClass=
           saveAnswer(current.id,JSON.stringify(next));
         }}
       />
-      <span>{String.fromCharCode(65+i)}.</span>{o}
+      <span>{String.fromCharCode(65+i)}.</span><MathText text={o}/>
     </label>
   )}
 </div>
