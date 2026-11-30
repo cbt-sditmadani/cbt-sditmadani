@@ -653,7 +653,8 @@ async function deleteExam(e){
    async function openAttemptReview(row){
     setBusy(true);setMsg('');
     const [qres,ares]=await Promise.all([
-      supabase.from('questions').select('id,type,prompt,options,correct_answer,points,position').eq('exam_id',editingExam.id).order('position'),
+      supabase.from('questions')
+  .select('id,type,prompt,options,correct_answer,matching_distractor,points,position'),
       supabase.from('answers').select('id,question_id,answer_text,manual_score').eq('attempt_id',row.id)
     ]);
     setBusy(false);
@@ -852,7 +853,7 @@ function exportGradesCSV(){
 
     {page==='manage'&&editingExam&&<>
       <div className="toolbar"><div><span className="eyebrow">PENGELOLAAN SOAL</span><h2>{editingExam.title}</h2><p>Kode ujian: <b>{editingExam.code}</b></p></div><button className="ghost" onClick={()=>setPage('admin')}>← Dashboard</button></div>
-      <div className="grid two">
+      <div className="grid two manage-layout">
         <section className="panel"><h3>{editingQuestion?'Edit soal':'Tambah soal'}</h3><form onSubmit={addQuestion}>
           
 <Field label="Jenis soal">
@@ -1190,19 +1191,108 @@ function exportGradesCSV(){
   {busy?'Menyimpan...':editingQuestion?'Simpan Perubahan':'Tambah Soal'}
 </button>
         </form></section>
-        <section className="panel"><h3>Soal tersimpan ({examQuestions.length})</h3>
-          {examQuestions.map((q,i)=><div className="questionrow" key={q.id}>
-            <div><b>
-  {i+1}. <MathText text={q.prompt}/>
-</b><small>{q.type==='multiple_choice'?'Pilihan ganda':
-q.type==='multiple_choice_complex'?'Pilihan ganda kompleks':
-q.type==='matching'?'Menjodohkan':
-q.type==='short_answer'?'Isian singkat':
-q.type==='essay'?'Uraian':'Jenis soal tidak dikenal'} · {q.points} poin</small></div>
-            <button className="small" onClick={()=>editQuestion(q)}>Edit</button>
-<button className="danger small" onClick={()=>deleteQuestion(q.id)}>Hapus</button>
-          </div>)}
-        </section>
+        <section className="panel question-list-panel">
+  	 <h3>Soal tersimpan ({examQuestions.length})</h3>
+
+  	 <div className="question-scroll">
+          {examQuestions.map((q,i)=>(
+  <div className="questionrow" key={q.id}>
+    <div>
+      <b>
+        {i+1}. <MathText text={q.prompt}/>
+      </b>
+
+      {q.image_url&&(
+        <div style={{marginTop:8}}>
+          <img
+            src={q.image_url}
+            alt="Gambar soal"
+            style={{maxWidth:'300px',maxHeight:'200px',objectFit:'contain'}}
+          />
+        </div>
+      )}
+
+      <small>
+        {q.type==='multiple_choice'?'Pilihan ganda':
+         q.type==='multiple_choice_complex'?'Pilihan ganda kompleks':
+         q.type==='matching'?'Menjodohkan':
+         q.type==='short_answer'?'Isian singkat':
+         q.type==='essay'?'Uraian':'Jenis soal tidak dikenal'}
+        {' · '}{q.points} poin
+      </small>
+
+      {q.type==='multiple_choice'&&(
+        <div style={{marginTop:10}}>
+          {q.options?.map((option,index)=>(
+            <div key={index}>
+              {String.fromCharCode(65+index)}. <MathText text={option}/>
+            </div>
+          ))}
+          <p>
+            <b>Kunci jawaban: </b>
+            <MathText text={q.correct_answer||'—'}/>
+          </p>
+        </div>
+      )}
+
+      {q.type==='multiple_choice_complex'&&(
+        <div style={{marginTop:10}}>
+          {q.options?.map((option,index)=>(
+            <div key={index}>
+              {String.fromCharCode(65+index)}. <MathText text={option}/>
+            </div>
+          ))}
+          <p><b>Kunci jawaban:</b></p>
+          {(()=>{
+            try{
+              const keys=JSON.parse(q.correct_answer||'[]');
+              return keys.map(index=>(
+                <div key={index}>
+                  {String.fromCharCode(65+index)}
+                </div>
+              ));
+            }catch{
+              return 'Kunci jawaban tidak dapat dibaca';
+            }
+          })()}
+        </div>
+      )}
+
+      {q.type==='matching'&&(
+        <div style={{marginTop:10}}>
+          <b>Pasangan jawaban:</b>
+          {q.options?.map((pair,index)=>(
+            <div key={index}>
+              {index+1}. <MathText text={pair.left}/> → <MathText text={pair.right}/>
+            </div>
+          ))}
+          <p>
+            <b>Pengecoh: </b>
+            <MathText text={q.matching_distractor||'—'}/>
+          </p>
+        </div>
+      )}
+
+      {q.type==='short_answer'&&(
+        <p>
+          <b>Kunci jawaban: </b>
+          <MathText text={q.correct_answer||'—'}/>
+        </p>
+      )}
+        <div className="actions" style={{marginTop:12}}>
+      	  <button className="small" onClick={()=>editQuestion(q)}>
+           Edit
+      	  </button>
+
+      	  <button className="danger small" onClick={()=>deleteQuestion(q.id)}>
+           Hapus
+      	  </button>
+    	        </div>
+    	</div>
+    </div>
+  ))}
+  </div>
+	</section>
       </div>
     </>}
 
@@ -1280,12 +1370,13 @@ const isCorrect=
 
 const complexIsCorrect=
   q.type==='multiple_choice_complex' &&
-  complexSelected.length===complexCorrect.length &&
-  complexSelected.every(v=>complexCorrect.includes(v)) &&
+  complexCorrect.length>0 &&
   complexCorrect.every(v=>complexSelected.includes(v));
-  const complexCorrectCount=complexSelected.filter(
+
+const complexCorrectCount=complexSelected.filter(
   v=>complexCorrect.includes(v)
 ).length;
+
 const matchingCorrectCount=
   q.type==='matching'
     ? Object.entries(matchingSelected).filter(
