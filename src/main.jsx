@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import JSZip from 'jszip';
 import 'mathlive';
 import 'mathlive/static.css';
 import katex from 'katex';
@@ -60,6 +61,7 @@ function App(){
   const [matchingSelected,setMatchingSelected]=useState(null);
   const [idx,setIdx]=useState(0);
   const [student,setStudent]=useState({name:'',class_name:'',birth_date:'',exam_number:'',code:''});
+  const [classChoice,setClassChoice]=useState('');
   const [remaining,setRemaining]=useState(0);
   const [result,setResult]=useState(null);
   const [adminEmail,setAdminEmail]=useState('');
@@ -717,57 +719,90 @@ async function saveReviewScores(){
   await openGrades(editingExam);
 }
 
-
-function exportGradesCSV(){
+async function exportGradesCSV(){
   if(!gradeRows.length){
     setMsg('Belum ada data peserta yang dapat diekspor.');
     return;
   }
 
-  const columns=[
-    'Nama',
-    'Kelas',
-    'Waktu mulai',
-    'Status ujian',
-    'Nilai objektif (%)',
-    'Total poin uraian',
-    'Nilai akhir'
-  ];
+  try{
+    const zip=new JSZip();
 
-  const rows=gradeRows.map(r=>[
-    r.student_name??'',
-    r.class_name??'',
-    r.started_at?new Date(r.started_at).toLocaleString('id-ID'):'',
-    r.status??'',
-    r.objective_score??'',
-    r.manual_score??'',
-    r.final_score??''
-  ]);
+    const columns=[
+      'Nama',
+      'Kelas',
+      'Waktu mulai',
+      'Status ujian',
+      'Nilai objektif (%)',
+      'Total poin uraian',
+      'Nilai akhir'
+    ];
 
-  const csv=[columns,...rows].map(row=>
-    row.map(value=>`"${String(value).replace(/"/g,'""')}"`).join(';')
-  ).join('\r\n');
+    // Mengelompokkan peserta berdasarkan kelas
+    const grouped={};
 
-  const blob=new Blob(['\ufeff',csv],{
-    type:'text/csv;charset=utf-8;'
-  });
+    gradeRows.forEach(r=>{
+      const className=String(r.class_name||'Tanpa Kelas').trim()||'Tanpa Kelas';
 
-  const url=URL.createObjectURL(blob);
-  const link=document.createElement('a');
+      if(!grouped[className]){
+        grouped[className]=[];
+      }
 
-  const safeName=(editingExam?.title||'rekap-nilai')
-    .replace(/[\\/:*?"<>|]/g,'_');
+      grouped[className].push(r);
+    });
 
-  link.href=url;
-  link.download=`Rekap_Nilai_${safeName}.csv`;
+    // Membuat satu file CSV untuk setiap kelas
+    Object.entries(grouped).forEach(([className,participants])=>{
+      const rows=participants.map(r=>[
+        r.student_name??'',
+        r.class_name??'',
+        r.started_at?new Date(r.started_at).toLocaleString('id-ID'):'',
+        r.status??'',
+        r.objective_score??'',
+        r.manual_score??'',
+        r.final_score??''
+      ]);
 
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+      const csv=[columns,...rows].map(row=>
+        row.map(value=>`"${String(value).replace(/"/g,'""')}"`).join(';')
+      ).join('\r\n');
 
-  URL.revokeObjectURL(url);
-  setMsg('File rekap nilai berhasil disiapkan untuk diunduh.');
+      const safeClassName=className.replace(/[\\/:*?"<>|]/g,'_');
+
+      zip.file(
+        `Rekap_Nilai_${safeClassName}.csv`,
+        '\ufeff'+csv
+      );
+    });
+
+    // Membuat file ZIP
+    const safeExamName=(editingExam?.title||'rekap-nilai')
+      .replace(/[\\/:*?"<>|]/g,'_');
+
+    const blob=await zip.generateAsync({
+      type:'blob'
+    });
+
+    const url=URL.createObjectURL(blob);
+    const link=document.createElement('a');
+
+    link.href=url;
+    link.download=`Rekap_Nilai_${safeExamName}.zip`;
+
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+
+    setMsg('File ZIP rekap nilai per kelas berhasil disiapkan untuk diunduh.');
+
+  }catch(error){
+    console.error(error);
+    setMsg('Gagal membuat file ZIP: '+error.message);
+  }
 }
+
   const answered=Object.keys(answers).filter(k=>String(answers[k]??'').trim()!=='').length;
 
   if(!configured)return <main className="shell"><Header/><div className="panel"><h2>Konfigurasi belum diisi</h2><p>Isi URL dan anon key Supabase pada file <code>.env</code>, lalu jalankan ulang aplikasi. Petunjuk lengkap ada di README.md.</p></div></main>;
@@ -780,7 +815,37 @@ function exportGradesCSV(){
       <section className="panel"><span className="eyebrow">PESERTA DIDIK</span><h2>Masuk Ujian</h2><p>Masukkan identitas dan kode ujian dari guru.</p>
    <form onSubmit={startExam}>
   <Field label="Nama lengkap"><input required value={student.name} onChange={e=>setStudent({...student,name:e.target.value})}/></Field>
-  <Field label="Kelas"><input required placeholder="Contoh: VI A" value={student.class_name} onChange={e=>setStudent({...student,class_name:e.target.value})}/></Field>
+  <Field label="Kelas">
+  <select
+    required
+    value={classChoice}
+    onChange={e=>{
+      setClassChoice(e.target.value);
+      setStudent({
+        ...student,
+        class_name:e.target.value==='Lainnya'?'':e.target.value
+      });
+    }}
+  >
+    <option value="">Pilih kelas</option>
+    <option value="Kelas 6 Amanah">Kelas 6 Amanah</option>
+    <option value="Kelas 6 Fathonah">Kelas 6 Fathonah</option>
+    <option value="Kelas 6 Tabligh">Kelas 6 Tabligh</option>
+    <option value="Kelas 6 Siddiq">Kelas 6 Siddiq</option>
+    <option value="Lainnya">Lainnya (isi manual)</option>
+  </select>
+</Field>
+
+{classChoice==='Lainnya'&&(
+  <Field label="Nama kelas lainnya">
+    <input
+      required
+      placeholder="Masukkan nama kelas"
+      value={student.class_name}
+      onChange={e=>setStudent({...student,class_name:e.target.value})}
+    />
+  </Field>
+)}
   <Field label="Tanggal lahir"><input type="date" required value={student.birth_date} onChange={e=>setStudent({...student,birth_date:e.target.value})}/></Field>
   <Field label="Nomor ujian"><input required value={student.exam_number} onChange={e=>setStudent({...student,exam_number:e.target.value})}/></Field>
   <Field label="Kode ujian"><input required value={student.code} onChange={e=>setStudent({...student,code:e.target.value.toUpperCase()})}/></Field>
