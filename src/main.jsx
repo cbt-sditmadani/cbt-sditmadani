@@ -1705,10 +1705,11 @@ async function exportQuestionsWord(){
             try{
               const keys=JSON.parse(q.correct_answer||'[]');
               return keys.map(index=>(
-                <div key={index}>
-                  {String.fromCharCode(65+index)}
-                </div>
-              ));
+  		<div key={index}>
+    		  {String.fromCharCode(65+index)}.{' '}
+    		  <MathText text={q.options?.[index]||'Pilihan tidak ditemukan'}/>
+  		</div>
+	       ));
             }catch{
               return 'Kunci jawaban tidak dapat dibaca';
             }
@@ -1899,7 +1900,9 @@ const complexStatusClass=
       ? 'correcttext'
       : 'partialtext';
           return <div className="reviewquestion" key={q.id}>
-            <h4>{i+1}. {q.prompt}</h4>
+            <h4>
+  	     {i+1}. <MathText text={q.prompt}/>
+	          </h4>
             <p className="muted">
   		{q.type==='multiple_choice'?'Pilihan ganda':
    		q.type==='multiple_choice_complex'?'Pilihan ganda kompleks':
@@ -1915,30 +1918,38 @@ const complexStatusClass=
     complexSelected.length ? (
       <ul>
         {complexSelected.map((selectedIndex,i)=>(
-          <li key={i}>
-            {q.options?.[selectedIndex]??'Pilihan tidak ditemukan'}
-          </li>
-        ))}
+  	  <li key={i}>
+    	    {q.options?.[selectedIndex]
+      	       ? <MathText text={q.options[selectedIndex]}/>
+      	   : 'Pilihan tidak ditemukan'}
+  	  </li>
+	))}
       </ul>
     ) : <p>Belum dijawab</p>
   ) : q.type==='matching' ? (
     <ul>
       {q.options?.map((pair,i)=>(
         <li key={i}>
-          <strong>{pair.left}</strong> → {' '}
+          <strong>
+  	    <MathText text={pair.left}/>
+	     </strong>
+	     {' → '}
           {matchingSelected[i]===undefined ||
            matchingSelected[i]===null ? (
             <span>Belum dijawab</span>
           ) : Number(matchingSelected[i])===-1 ? (
             <>
-              {q.matching_distractor||'Pilihan pengecoh'}
+              {q.matching_distractor
+  		? <MathText text={q.matching_distractor}/>
+ 		: 'Pilihan pengecoh'}
               {' '}
               <span className="wrongtext">(Salah)</span>
             </>
           ) : (
             <>
               {q.options?.[Number(matchingSelected[i])]?.right
-                ?? 'Pasangan tidak ditemukan'}
+  		? <MathText text={q.options[Number(matchingSelected[i])].right}/>
+ 		 : 'Pasangan tidak ditemukan'}
               {' '}
               <span className={
                 matchingRowStatus(i)==='Benar'
@@ -1953,7 +1964,11 @@ const complexStatusClass=
       ))}
     </ul>
   ) : (
-    <p>{response.trim()?response:'Belum dijawab'}</p>
+    <p>
+      {response.trim()
+              ? <MathText text={response}/>
+              : 'Belum dijawab'}
+        </p>
   )}
 </div>
 
@@ -1984,8 +1999,10 @@ const complexStatusClass=
   <ul>
     {q.options?.map((pair,i)=>(
       <li key={i}>
-        {pair.left} → {pair.right}
-      </li>
+  	<MathText text={pair.left}/>
+  	{' → '}
+  	<MathText text={pair.right}/>
+               </li>
     ))}
   </ul>
 ) : (
