@@ -1,4 +1,14 @@
 import React, { useEffect, useState } from 'react';
+import {
+  Document,
+  Packer,
+  Paragraph,
+  TextRun,
+  HeadingLevel,
+  AlignmentType,
+  ImageRun
+} from 'docx';
+import { toPng } from 'html-to-image';
 import JSZip from 'jszip';
 import 'mathlive';
 import 'mathlive/static.css';
@@ -15,7 +25,7 @@ function MathText({text}){
   const parts=value.split(
     /(\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\])/g
   );
-
+   
   return (
     <span style={{whiteSpace:'pre-wrap'}}>
       {parts.map((part,i)=>{
@@ -655,9 +665,14 @@ async function deleteExam(e){
    async function openAttemptReview(row){
     setBusy(true);setMsg('');
     const [qres,ares]=await Promise.all([
-      supabase.from('questions')
-  .select('id,type,prompt,options,correct_answer,matching_distractor,points,position'),
-      supabase.from('answers').select('id,question_id,answer_text,manual_score').eq('attempt_id',row.id)
+     supabase.from('questions')
+      .select('id,type,prompt,options,correct_answer,matching_distractor,points,position')
+      .eq('exam_id',row.exam_id)
+      .order('position'),
+
+     supabase.from('answers')
+      .select('id,question_id,answer_text,manual_score')
+      .eq('attempt_id',row.id)
     ]);
     setBusy(false);
     if(qres.error||ares.error){setMsg(qres.error?.message||ares.error?.message||'Gagal memuat jawaban.');return;}
@@ -802,6 +817,374 @@ async function exportGradesCSV(){
     setMsg('Gagal membuat file ZIP: '+error.message);
   }
 }
+
+async function wordFormulaToImage(formula, displayMode=false){
+  const html=katex.renderToString(formula,{
+    throwOnError:false,
+    displayMode,
+    strict:'ignore'
+  });
+
+  const element=document.createElement('div');
+
+  element.style.position='fixed';
+  element.style.left='0';
+  element.style.top='0';
+  element.style.padding='10px';
+  element.style.background='#ffffff';
+  element.style.color='#000000';
+  element.style.fontSize='18px';
+  element.style.zIndex='-1';
+
+  element.innerHTML=html;
+  document.body.appendChild(element);
+
+  try{
+    await document.fonts.ready;
+
+    await document.fonts.load('18px KaTeX_Main');
+
+    await new Promise(resolve=>{
+      requestAnimationFrame(()=>{
+        requestAnimationFrame(resolve);
+      });
+    });
+
+    const dataUrl=await toPng(element,{
+      pixelRatio:2,
+      backgroundColor:'#ffffff'
+    });
+
+    const img=new Image();
+    img.src=dataUrl;
+    await img.decode();
+
+    const scale=Math.min(1,300/(img.naturalWidth/2));
+
+    const bytes=Uint8Array.from(
+      atob(dataUrl.split(',')[1]),
+      c=>c.charCodeAt(0)
+    );
+
+    return new ImageRun({
+      data:bytes,
+      type:'png',
+      transformation:{
+        width:img.naturalWidth/2*scale,
+        height:img.naturalHeight/2*scale
+      }
+    });
+
+  }finally{
+    document.body.removeChild(element);
+  }
+}
+
+async function wordImageFromUrl(imageUrl){
+  const response=await fetch(imageUrl);
+
+  if(!response.ok){
+    throw new Error('Gambar soal gagal diambil.');
+  }
+
+  const blob=await response.blob();
+  const objectUrl=URL.createObjectURL(blob);
+  const img=new Image();
+
+  try{
+    img.src=objectUrl;
+    await img.decode();
+
+    const scale=Math.min(
+      1,
+      500/img.naturalWidth,
+      350/img.naturalHeight
+    );
+
+    const canvas=document.createElement('canvas');
+
+    canvas.width=Math.max(
+      1,
+      Math.round(img.naturalWidth*scale)
+    );
+
+    canvas.height=Math.max(
+      1,
+      Math.round(img.naturalHeight*scale)
+    );
+
+    const ctx=canvas.getContext('2d');
+
+    if(!ctx){
+      throw new Error('Browser tidak dapat memproses gambar.');
+    }
+
+    ctx.drawImage(
+      img,
+      0,
+      0,
+      canvas.width,
+      canvas.height
+    );
+
+    const pngBlob=await new Promise((resolve,reject)=>{
+      canvas.toBlob(
+        result=>{
+          if(result){
+            resolve(result);
+          }else{
+            reject(new Error('Gambar gagal diubah ke PNG.'));
+          }
+        },
+        'image/png'
+      );
+    });
+
+    const bytes=new Uint8Array(
+      await pngBlob.arrayBuffer()
+    );
+
+    return new ImageRun({
+      data:bytes,
+      type:'png',
+      transformation:{
+        width:canvas.width,
+        height:canvas.height
+      }
+    });
+
+  }finally{
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function exportQuestionsWord(){
+
+  if(busy)return;
+
+  setBusy(true);
+
+  console.log('FUNGSI EKSPOR WORD TERPANGGIL');
+
+  if(!examQuestions.length){
+    setMsg('Belum ada soal yang dapat diekspor.');
+    setBusy(false);
+    return;
+  }
+
+  try{
+    const children=[];
+    const formulaCache=new Map();
+
+    // Membuat paragraf yang mendukung rumus matematika
+    async function makeWordParagraph(text,bold=false){
+      const value=String(text||'');
+
+      const parts=value.split(
+        /(\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\])/g
+      );       
+
+      const runs=[];
+
+      for(const part of parts){
+        const isInline=part.startsWith('\\(')&&part.endsWith('\\)');
+        const isBlock=part.startsWith('\\[')&&part.endsWith('\\]');
+
+        if(isInline||isBlock){
+          const formula=part.slice(2,-2);
+	  const cacheKey=(isBlock?'block:':'inline:')+formula;
+
+	  let formulaImage=formulaCache.get(cacheKey);
+
+	  if(!formulaImage){
+  	    formulaImage=await wordFormulaToImage(formula,isBlock);
+  	    formulaCache.set(cacheKey,formulaImage);
+	  }
+
+	  runs.push(formulaImage);
+        }else if(part){
+          runs.push(new TextRun({
+            text:part,
+            bold
+          }));
+        }
+      }
+
+      return new Paragraph({
+        children:runs,
+        spacing:{after:100}
+      });
+    }
+
+    // Judul dokumen
+    children.push(
+      new Paragraph({
+        text:SCHOOL_NAME,
+        heading:HeadingLevel.HEADING_1,
+        alignment:AlignmentType.CENTER
+      })
+    );
+
+    children.push(
+      new Paragraph({
+        text:editingExam?.title||'Naskah Soal',
+        heading:HeadingLevel.HEADING_2,
+        alignment:AlignmentType.CENTER
+      })
+    );
+
+    children.push(new Paragraph({text:''}));
+
+    // Identitas peserta
+    children.push(new Paragraph({
+      text:'Nama: ........................................................'
+    }));
+
+    children.push(new Paragraph({
+      text:'Kelas: ............................    Nomor: ............................'
+    }));
+
+    children.push(new Paragraph({text:''}));
+
+    children.push(new Paragraph({
+      text:'Petunjuk: Bacalah setiap soal dengan teliti dan kerjakan dengan benar.'
+    }));
+
+    children.push(new Paragraph({text:''}));
+
+    // Daftar soal
+    for(let i=0;i<examQuestions.length;i++){
+      const q=examQuestions[i];
+
+      console.log('MEMPROSES SOAL NOMOR:', i+1);
+
+      // Pertanyaan
+      children.push(
+        await makeWordParagraph(`${i+1}. ${q.prompt||''}`,true)
+      );
+
+      console.log('PERTANYAAN SELESAI DIPROSES:', i+1);
+
+      // Gambar soal
+      if(q.image_url){
+	console.log('SEDANG MEMPROSES GAMBAR SOAL:', i+1, q.image_url);
+
+        const image=await wordImageFromUrl(q.image_url);
+
+        children.push(new Paragraph({
+          children:[image],
+          spacing:{after:150}
+        }));
+      }
+
+      // Pilihan ganda
+      if(
+        q.type==='multiple_choice'||
+        q.type==='multiple_choice_complex'
+      ){
+        for(let j=0;j<(q.options||[]).length;j++){
+          children.push(
+            await makeWordParagraph(
+              `${String.fromCharCode(65+j)}. ${q.options[j]}`
+            )
+          );
+        }
+      }
+
+      // Menjodohkan
+      if(q.type==='matching'){
+        children.push(new Paragraph({
+          text:'Pasangkan pernyataan berikut dengan jawaban yang tepat:'
+        }));
+
+        for(let j=0;j<(q.options||[]).length;j++){
+          children.push(
+            await makeWordParagraph(
+              `${j+1}. ${q.options[j].left||''}     (.....)`
+            )
+          );
+        }
+
+        children.push(new Paragraph({
+          text:'Pilihan jawaban:'
+        }));
+
+        const choices=[
+          ...(q.options||[]).map(pair=>pair.right||''),
+          ...(q.matching_distractor?[q.matching_distractor]:[])
+        ];
+
+        // Acak pilihan jawaban
+        for(let j=choices.length-1;j>0;j--){
+          const k=Math.floor(Math.random()*(j+1));
+          [choices[j],choices[k]]=[choices[k],choices[j]];
+        }
+
+        for(let j=0;j<choices.length;j++){
+          children.push(
+            await makeWordParagraph(
+              `${String.fromCharCode(65+j)}. ${choices[j]}`
+            )
+          );
+        }
+      }
+
+      // Isian singkat
+      if(q.type==='short_answer'){
+        children.push(new Paragraph({
+          text:'Jawaban: ........................................................'
+        }));
+      }
+
+      // Uraian
+      if(q.type==='essay'){
+        children.push(new Paragraph({text:'Jawaban:'}));
+        children.push(new Paragraph({
+          text:'................................................................................'
+        }));
+        children.push(new Paragraph({
+          text:'................................................................................'
+        }));
+        children.push(new Paragraph({
+          text:'................................................................................'
+        }));
+      }
+
+      children.push(new Paragraph({text:''}));
+    }
+
+    console.log('SELESAI MENYUSUN SELURUH SOAL');
+
+    const doc=new Document({
+      sections:[{
+        children
+      }]
+    });
+
+    const blob=await Packer.toBlob(doc);
+    console.log('DOKUMEN WORD SELESAI DIBUAT', blob.size);
+    const url=URL.createObjectURL(blob);
+    const link=document.createElement('a');
+
+    link.href=url;
+    link.download='Naskah_Soal.docx';
+
+    document.body.appendChild(link);
+    link.click();
+    
+    document.body.removeChild(link);
+
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+
+      setMsg('Dokumen Word soal berhasil dibuat.');
+
+      }catch(error){
+        console.error(error);
+        setMsg('Gagal membuat dokumen Word: '+error.message);
+      }finally{
+        setBusy(false);
+     }
+ }
 
   const answered=Object.keys(answers).filter(k=>String(answers[k]??'').trim()!=='').length;
 
@@ -1257,9 +1640,19 @@ async function exportGradesCSV(){
 </button>
         </form></section>
         <section className="panel question-list-panel">
-  	 <h3>Soal tersimpan ({examQuestions.length})</h3>
+  	  <h3>Soal tersimpan ({examQuestions.length})</h3>
 
-  	 <div className="question-scroll">
+  	  <button
+    	    type="button"
+     	    className="primary"
+    	    onClick={exportQuestionsWord}
+    	    disabled={!examQuestions.length||busy}
+    	    style={{marginBottom:12}}
+  	>
+   	    Unduh Soal (Word)
+  	</button>
+
+  	<div className="question-scroll">
           {examQuestions.map((q,i)=>(
   <div className="questionrow" key={q.id}>
     <div>
