@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import * as XLSX from 'xlsx';
 import {
   Document,
   Packer,
@@ -734,6 +735,7 @@ async function saveReviewScores(){
   await openGrades(editingExam);
 }
 
+
 async function exportGradesCSV(){
   if(!gradeRows.length){
     setMsg('Belum ada data peserta yang dapat diekspor.');
@@ -741,17 +743,7 @@ async function exportGradesCSV(){
   }
 
   try{
-    const zip=new JSZip();
-
-    const columns=[
-      'Nama',
-      'Kelas',
-      'Waktu mulai',
-      'Status ujian',
-      'Nilai objektif (%)',
-      'Total poin uraian',
-      'Nilai akhir'
-    ];
+    const workbook=XLSX.utils.book_new();
 
     // Mengelompokkan peserta berdasarkan kelas
     const grouped={};
@@ -766,55 +758,91 @@ async function exportGradesCSV(){
       grouped[className].push(r);
     });
 
-    // Membuat satu file CSV untuk setiap kelas
+    // Membuat sheet untuk setiap kelas
     Object.entries(grouped).forEach(([className,participants])=>{
-      const rows=participants.map(r=>[
-        r.student_name??'',
-        r.class_name??'',
-        r.started_at?new Date(r.started_at).toLocaleString('id-ID'):'',
-        r.status??'',
-        r.objective_score??'',
-        r.manual_score??'',
-        r.final_score??''
-      ]);
 
-      const csv=[columns,...rows].map(row=>
-        row.map(value=>`"${String(value).replace(/"/g,'""')}"`).join(';')
-      ).join('\r\n');
+      const data=[
+        [`REKAP NILAI UJIAN ${editingExam?.title||''}`],
+        [`SD IT MADANI`],
+        [`KELAS ${className}`],
+        [],
+        [
+          'No.',
+          'Nama Peserta',
+          'Kelas',
+          'Waktu Mulai',
+          'Status Ujian',
+          'Nilai Objektif',
+          'Total Poin Uraian',
+          'Nilai Akhir'
+        ]
+      ];
 
-      const safeClassName=className.replace(/[\\/:*?"<>|]/g,'_');
+      participants.forEach((r,index)=>{
+        data.push([
+          index+1,
+          r.student_name||'',
+          r.class_name||'',
+          r.started_at?new Date(r.started_at).toLocaleString('id-ID'):'',
+          r.status||'',
+          Number(r.objective_score)||0,
+          Number(r.manual_score)||0,
+          r.final_score==null?'Belum dinilai':Number(r.final_score)
+        ]);
+      });
 
-      zip.file(
-        `Rekap_Nilai_${safeClassName}.csv`,
-        '\ufeff'+csv
+      const worksheet=XLSX.utils.aoa_to_sheet(data);
+
+      // Menggabungkan judul
+      worksheet['!merges']=[
+        {s:{r:0,c:0},e:{r:0,c:7}},
+        {s:{r:1,c:0},e:{r:1,c:7}},
+        {s:{r:2,c:0},e:{r:2,c:7}}
+      ];
+
+      // Mengatur lebar kolom
+      worksheet['!cols']=[
+        {wch:6},
+        {wch:25},
+        {wch:12},
+        {wch:22},
+        {wch:18},
+        {wch:17},
+        {wch:20},
+        {wch:15}
+      ];
+
+      // Membekukan baris judul tabel
+      worksheet['!freeze']={xSplit:0,ySplit:5};
+
+      // Mengatur filter tabel
+      worksheet['!autofilter']={
+        ref:`A5:H${data.length}`
+      };
+
+      const safeClassName=className.replace(/[\\/:*?"<>|]/g,'_').slice(0,25);
+
+      XLSX.utils.book_append_sheet(
+        workbook,
+        worksheet,
+        safeClassName||'Tanpa Kelas'
       );
     });
 
-    // Membuat file ZIP
+    // Nama file Excel
     const safeExamName=(editingExam?.title||'rekap-nilai')
       .replace(/[\\/:*?"<>|]/g,'_');
 
-    const blob=await zip.generateAsync({
-      type:'blob'
-    });
+    XLSX.writeFile(
+      workbook,
+      `Rekap_Nilai_${safeExamName}.xlsx`
+    );
 
-    const url=URL.createObjectURL(blob);
-    const link=document.createElement('a');
-
-    link.href=url;
-    link.download=`Rekap_Nilai_${safeExamName}.zip`;
-
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
-
-    setMsg('File ZIP rekap nilai per kelas berhasil disiapkan untuk diunduh.');
+    setMsg('File Excel berhasil dibuat.');
 
   }catch(error){
     console.error(error);
-    setMsg('Gagal membuat file ZIP: '+error.message);
+    setMsg('Gagal membuat file Excel: '+error.message);
   }
 }
 
@@ -1211,10 +1239,10 @@ async function exportQuestionsWord(){
     }}
   >
     <option value="">Pilih kelas</option>
-    <option value="Kelas 6 Amanah">Kelas 6 Amanah</option>
-    <option value="Kelas 6 Fathonah">Kelas 6 Fathonah</option>
-    <option value="Kelas 6 Tabligh">Kelas 6 Tabligh</option>
-    <option value="Kelas 6 Siddiq">Kelas 6 Siddiq</option>
+    <option value="A">Kelas A</option>
+    <option value="B">Kelas B</option>
+    <option value="C">Kelas C</option>
+    <option value="D">Kelas D</option>
     <option value="Lainnya">Lainnya (isi manual)</option>
   </select>
 </Field>
@@ -1229,7 +1257,16 @@ async function exportQuestionsWord(){
     />
   </Field>
 )}
-  <Field label="Tanggal lahir"><input type="date" required value={student.birth_date} onChange={e=>setStudent({...student,birth_date:e.target.value})}/></Field>
+  
+<Field label="Tanggal lahir">
+  <input
+    type="date"
+    required
+    lang="id"
+    value={student.birth_date}
+    onChange={e=>setStudent({...student,birth_date:e.target.value})}
+  />
+</Field>
   <Field label="Nomor ujian"><input required value={student.exam_number} onChange={e=>setStudent({...student,exam_number:e.target.value})}/></Field>
   <Field label="Kode ujian"><input required value={student.code} onChange={e=>setStudent({...student,code:e.target.value.toUpperCase()})}/></Field>
   <button disabled={busy} className="primary wide">{busy?'Memproses...':'Mulai Ujian'}</button>
@@ -1763,7 +1800,7 @@ async function exportQuestionsWord(){
   </div>
   <div className="actions">
     <button className="secondary" onClick={exportGradesCSV} disabled={!gradeRows.length}>
-      Ekspor ke Excel (CSV)
+      Ekspor ke Excel (.xlsx)
     </button>
     <button className="ghost" onClick={()=>setPage('admin')}>
       ← Dashboard
